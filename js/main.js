@@ -326,7 +326,7 @@ async function renderSettings() {
     h("h2", {}, "More"),
     h("button", { class: "btn ghost", onclick: async () => { const bz = busy("Getting from Drive…"); S.data = await loadData({ refresh: true }); bz.close(); toast("Refreshed"); renderSettings(); } }, "🔄 Refresh from Drive"),
     h("button", { class: "btn bad", onclick: async () => { if (await ask("Disconnect this phone?", "The connection to Drive will be removed. A new setup link is needed to connect again.", "Yes, disconnect", "No")) { await setCfg({ token: null, unpaired: true }); renderSettings(); } } }, "🔌 Disconnect this phone from Drive"),
-    h("p", { class: "muted small" }, "Rajshree Office · v3"),
+    h("p", { class: "muted small" }, "Rajshree Office · v4"),
   ));
   if (!cfg.token) { status.className = "msg warn"; status.textContent = "Not connected to Drive. Open the setup link."; return; }
   try {

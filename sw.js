@@ -1,5 +1,5 @@
 // Service worker: keeps the app working offline, and receives files shared from WhatsApp.
-const VERSION = "office-v3";
+const VERSION = "office-v4";
 const SHELL = [
   "./", "index.html", "manifest.webmanifest", "css/app.css",
   "js/main.js", "js/docscreen.js", "js/ui.js", "js/api.js", "js/store.js", "js/voice.js", "js/imgpdf.js", "js/ai.js", "js/privacy.js", "js/wake.js",
