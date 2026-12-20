@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Rajshree Office</title>
+  <meta name="theme-color" content="#0b3d91">
+  <meta name="description" content="RAJSHREE ENTERPRISE — monthly office work by voice">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; worker-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="app" aria-live="polite">
+    <div class="boot">
+      <img src="icons/icon-192.png" alt="" width="96" height="96">
+      <p>Opening Rajshree Office…</p>
+    </div>
+  </div>
+  <div id="sheet-root"></div>
+  <div id="toast" role="status"></div>
+  <noscript>Please turn on JavaScript to use this app.</noscript>
+  <script src="vendor/exceljs.min.js"></script>
+  <script src="vendor/pdf-lib.min.js"></script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
