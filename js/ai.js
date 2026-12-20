@@ -151,15 +151,21 @@ export function buildRequest(doc, { text, recentChanges = [] }, today) {
 export function parseResponse(json, doc) {
   // Gemini response -> our object
   let txt = "";
-  try { txt = json.candidates[0].content.parts.map((p) => p.text || "").join(""); } catch (e) { throw new Error("AI se jawab nahi aaya"); }
+  try { txt = json.candidates[0].content.parts.map((p) => p.text || "").join(""); } catch (e) { throw new Error("No reply from AI"); }
   let out;
-  try { out = JSON.parse(txt); } catch (e) { throw new Error("AI ka jawab samajh nahi aaya"); }
+  try { out = JSON.parse(txt); } catch (e) { throw new Error("Could not read the AI reply"); }
   out.actions = (out.actions || []).filter((a) => a && a.op);
   const back = (doc && doc._ai && doc._ai.back) || {};
   for (const a of out.actions) {
     if (typeof a.target === "string") a.target = a.target.replace(/^(emp|person):([EP]\d+)/, (m, k, id) => (back[id] ? `${k}:${back[id]}` : m));
   }
   out.question = (out.question || "").trim();
+  // the AI only knows codes (E3, P1): show real names to him (this runs on the phone / in his own Apps Script)
+  if (out.question && doc && doc.type === "wage") {
+    const names = {};
+    for (const p of peopleFor(doc)) names[p.alias] = p.names[0] || p.alias;
+    out.question = out.question.replace(/\b([EP]\d{1,3})\b/g, (m, c) => names[c] || m);
+  }
   return out;
 }
 
