@@ -11,7 +11,7 @@ export const TEMPLATES = { wage, invoice, material, measurement };
 export async function openDoc(type, buf, extra = {}) {
   const T = TEMPLATES[type];
   if (!T) throw new Error("Unknown template " + type);
-  const model = await T.parse(buf);
+  const model = await T.parse(buf, { fileName: extra.fileName });
   const d = new Doc(type, buf, model, extra);
   await d.refresh();
   return d;

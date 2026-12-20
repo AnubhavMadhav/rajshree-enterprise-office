@@ -16,7 +16,17 @@ function mainSheet(wb) {
   throw new Error("Material sheet (with Date header) not found");
 }
 
-export async function parse(buf) {
+// Plant / site from the file name: "Material Received & Consumption - SA-IV Plant - 14 Nov 2026.xlsx" -> "SA-IV Plant"
+export function plantFromName(name) {
+  const base = String(name || "").replace(/\.xlsx$/i, "").replace(/^[0-9a-f]{8}-/i, "").replace(/_/g, " ");
+  const parts = base.split(/\s+-\s+/).map((s) => s.trim()).filter(Boolean);
+  for (const p of parts.slice(1)) {
+    if (/consum|received|^\d|^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(p)) continue;
+    if (/plant|shed|section|unit|site|area|rack|tank|line/i.test(p) || /[a-z]{3,}/i.test(p)) return p.slice(0, 40);
+  }
+  return "";
+}
+export async function parse(buf, opts = {}) {
   const wb = await loadWorkbook(buf);
   const ws = mainSheet(wb);
   let hr = 0;
@@ -72,7 +82,7 @@ export async function parse(buf) {
   const firstCons = consumption.length ? consumption[0].row : balRow;
   return {
     type, version: 1, paints, receipts, consumption: consumption.map(({ label, qty, baseRow }) => ({ label, qty, baseRow })),
-    titleText, upto: upto ? readDateCell(upto) : null,
+    titleText, upto: upto ? readDateCell(upto) : null, plant: plantFromName(opts.fileName),
     layout: {
       sheet: ws.name, hr, titleRow, firstReceipt: firstReceipt || hr + 2, baseTotal: totalRow, baseBal: balRow,
       gapAfterTotal: firstCons - totalRow - 1, baseFirstCons: firstCons, lastCol: colToNum(paints[paints.length - 1].col),
@@ -141,9 +151,9 @@ export function computed(model) {
 export function periodLabel(model) { return model.upto ? `upto ${fmtDMY(model.upto)}` : ""; }
 export function fileName(model) {
   const d = model.upto || todayYmd();
-  return `Material Received and Consumption - ${d.d} ${MONTHS[d.m - 1]} ${d.y}.xlsx`;
+  return `Material Received and Consumption${model.plant ? " - " + model.plant : ""} - ${d.d} ${MONTHS[d.m - 1]} ${d.y}.xlsx`;
 }
-export function docKey() { return "material"; }
+export function docKey(model) { return model && model.plant ? "material:" + model.plant.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30) : "material"; }
 
 export function startMonth(model, y, m, today = todayYmd()) {
   const before = model.upto;
@@ -155,7 +165,7 @@ export function startMonth(model, y, m, today = todayYmd()) {
 // ---------------------------------------------------------------- fields
 export function fields(model) {
   const comp = computed(model);
-  const out = [{ id: "upto", group: "Ledger", label: "Upto date (title mein)", type: "date", value: model.upto, display: fmtDMY(model.upto) }];
+  const out = [{ id: "upto", group: "Ledger", label: "Upto date (in title)", type: "date", value: model.upto, display: fmtDMY(model.upto) }];
   for (const p of model.paints) {
     out.push({ id: `paint:${p.col}`, group: "Balance (left with us)", label: p.name, type: "num", readOnly: true, paint: p.col, value: comp.balance[p.col],
       display: `${plainNum(comp.balance[p.col])} L  (received ${plainNum(comp.received[p.col])}, used ${plainNum(comp.used[p.col])})` });

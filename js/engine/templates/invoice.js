@@ -122,11 +122,28 @@ export function nextSerial(s) {
   return `${ordinal(parseInt(m[1], 10) + 1)} ${m[3]}`;
 }
 
-export function startMonth(model, y, m, today = todayYmd()) {
+// "RE/26-27/7" vs "RE/26-27/5": which one is later (financial year first, then number)
+export function laterInvoiceNo(a, b) {
+  const k = (s) => { const m = /(\d{2})-(\d{2})\/(\d+)\s*$/.exec(s || ""); return m ? [+m[1], +m[3]] : null; };
+  const ka = k(a), kb = k(b);
+  if (!kb) return a; if (!ka) return b;
+  return kb[0] > ka[0] || (kb[0] === ka[0] && kb[1] > ka[1]) ? b : a;
+}
+// highest invoice number saved so far, over all work orders (from the Drive index: docs[*].latest/history .ref)
+export function lastInvoiceNoFrom(docs) {
+  let best = "";
+  for (const v of Object.values(docs || {})) {
+    if (!v || (v.type && v.type !== "invoice")) continue;
+    for (const it of [v.latest, ...(v.history || [])]) if (it && it.ref) best = best ? laterInvoiceNo(best, it.ref) : it.ref;
+  }
+  return best;
+}
+// ctx.lastInvoiceNo: the highest invoice number used for ANY work order (one running series)
+export function startMonth(model, y, m, today = todayYmd(), ctx = {}) {
   const notes = [];
   const date = today;
   const oldNo = model.invoiceNo;
-  model.invoiceNo = nextInvoiceNo(model.invoiceNo, date);
+  model.invoiceNo = nextInvoiceNo(laterInvoiceNo(model.invoiceNo, ctx.lastInvoiceNo), date);
   notes.push(`Invoice No. ${oldNo} → ${model.invoiceNo}`);
   model.date = date;
   notes.push(`Date: today (${fmtDMY(date)})`);

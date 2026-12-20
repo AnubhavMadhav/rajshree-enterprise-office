@@ -3,12 +3,13 @@ import { h, sheet, toast, full, ask, busy, downloadBytes, shareFiles, openBytes 
 import { TEMPLATES, Doc, openDoc } from "./engine/doc.js";
 import { applyActions, parseValue } from "./engine/actions.js";
 import { buildRequest, parseResponse, peopleFor } from "./ai.js";
-import { speak, stopSpeaking, onDeviceState, installOnDevice, listenOnDevice, listenYesNo } from "./voice.js";
+import { speak, stopSpeaking, onDeviceState, installOnDevice, listenOnDevice, listenYesNo, canRecord, recordVoice } from "./voice.js";
 import { pauseWake, resumeWake, isWakeOn } from "./wake.js";
 import { maskNames, leaks } from "./privacy.js";
 import { call, hasBackend, getFileBytes, putLocalFile, b64FromBytes, loadData, saveData, queue, getCfg } from "./api.js";
 import { store } from "./store.js";
 import { slipData, makeSlipsPdf, makeSlipPdfs } from "./engine/slips.js";
+import { lastInvoiceNoFrom } from "./engine/templates/invoice.js";
 import * as wageT from "./engine/templates/wage.js";
 import * as matT from "./engine/templates/material.js";
 import { fmtDMY, inr, plainNum, MONTHS, todayYmd, norm, safeFileName, amountInWords } from "./engine/util.js";
@@ -127,13 +128,13 @@ async function startFromBase(type, b, newMonth, mount) {
   const bz = busy("Opening file…");
   try {
     const bytes = await getFileBytes(b.latest.fileId);
-    const d = await openDoc(type, bytes, { master: S.data.master || {} });
+    const d = await openDoc(type, bytes, { master: S.data.master || {}, fileName: b.latest.name });
     S.meta = { baseId: b.latest.fileId, baseName: b.latest.name, docKey: b.docKey, label: b.label, newMonth };
     S.notes = [];
     if (newMonth) {
       d.snapshot();
       const t = todayYmd();
-      S.notes = d.T.startMonth(d.model, S.month.y, S.month.m, t) || [];
+      S.notes = d.T.startMonth(d.model, S.month.y, S.month.m, t, { lastInvoiceNo: lastInvoiceNoFrom(S.data.docs) }) || [];
       d.history = [];
       await d.refresh();
     }
@@ -174,7 +175,7 @@ export async function startFromFile(type, file, mount) {
     if (type === "material") q = `This ledger is ${T.periodLabel(model)}. Make a new update (upto date = today)?`;
     if (q && (await ask("Make new?", q, "Yes, make new", "No, edit this one"))) {
       d.snapshot();
-      S.notes = d.T.startMonth(d.model, S.month.y, S.month.m, todayYmd()) || [];
+      S.notes = d.T.startMonth(d.model, S.month.y, S.month.m, todayYmd(), { lastInvoiceNo: lastInvoiceNoFrom(S.data.docs) }) || [];
       d.history = [];
       S.meta.newMonth = true;
       await d.refresh();
@@ -187,6 +188,7 @@ export async function startFromFile(type, file, mount) {
 function labelFor(type, model) {
   if (type === "invoice") return `Tax Invoice — ${(model.work || "").slice(0, 60)}`;
   if (type === "measurement") return `${model.bill || "Measurement"} — ${(model.work || "").slice(0, 50)}`;
+  if (type === "material" && model.plant) return `Material — ${model.plant}`;
   return NAMES[type];
 }
 
@@ -534,7 +536,46 @@ async function getSpokenTextInner() {
       return typedText();
     }
   }
+  // this phone can't listen by itself (iPhone, some browsers): record here, Google AI writes it down
+  if (!cfg.typeOnly && cfg.cloudListen !== false && canRecord()) {
+    if (!(await hasBackend())) { toast("Connect this phone first (setup link from email) — then SPEAK works. For now, type.", 6000); return typedText(); }
+    return recordAndTranscribe();
+  }
   return typedText();
+}
+
+async function recordAndTranscribe() {
+  const handle = {};
+  const bars = Array.from({ length: 9 }, () => h("i"));
+  let level = 0;
+  const tick = setInterval(() => bars.forEach((b, i) => { b.style.height = `${10 + 60 * level * (0.6 + 0.4 * Math.abs(Math.sin(i + Date.now() / 150)))}px`; }), 80);
+  const ov = full(() => h("div", {},
+    h("div", { class: "pulse", style: { margin: "0 auto" } }, "🎤"),
+    h("div", { class: "big", style: { marginTop: "18px" } }, "Speak now…"),
+    h("div", { class: "bars", style: { justifyContent: "center" } }, bars),
+    h("div", { class: "hint", style: { margin: "10px auto" } }, "Pause when you finish. (This phone sends the voice to Google AI to write it down.)"),
+    h("button", { class: "btn ok big", style: { maxWidth: "320px", margin: "8px auto 0" }, onclick: () => handle.stop && handle.stop() }, "✅ Done"),
+    h("button", { class: "btn ghost", style: { maxWidth: "320px", margin: "8px auto 0", background: "transparent", color: "#fff", border: "1px solid rgba(255,255,255,.5)" }, onclick: () => handle.cancel && handle.cancel() }, "Cancel")));
+  let wav = null;
+  try {
+    wav = await recordVoice({ handle, onLevel: (x) => { level = level * 0.6 + x * 0.4; } });
+  } catch (e) {
+    clearInterval(tick); ov.close();
+    toast(/Permission|NotAllowed/i.test(String(e && (e.name || e.message))) ? "Microphone is blocked — allow it in the browser settings, or type" : "Microphone not working — please type", 6000);
+    return typedText();
+  }
+  clearInterval(tick); ov.close();
+  if (!wav) { toast("Did not hear anything — tap SPEAK again"); return null; }
+  const bz = busy("Writing down what you said…");
+  try {
+    const j = await call("transcribe", { b64: b64FromBytes(wav), mime: "audio/wav" }, { timeout: 60000 });
+    const text = String(j.text || "").trim();
+    if (!text) { toast("Could not hear clearly — please speak again"); return null; }
+    return text;
+  } catch (e) {
+    toast((e.message || "No reply") + " — please type", 5000);
+    return typedText();
+  } finally { bz.close(); }
 }
 
 // Text box. On Pixel, the keyboard's 🎤 (Gboard voice typing) can be used here.
@@ -865,7 +906,7 @@ async function finalize(mount) {
     const title = `${NAMES[d.type]} — ${period}`;
     const extra = d.type === "measurement" ? { total: d.comp.total } : {};
     const payload = {
-      type: d.type, docKey, label: S.meta.label || NAMES[d.type], title, period, month, email: true, summary: summaryText(d), ...extra,
+      type: d.type, docKey, label: S.meta.label || NAMES[d.type], title, period, month, email: true, summary: summaryText(d), ...(d.type === "invoice" ? { ref: d.model.invoiceNo } : {}), ...extra,
       checklist: { [d.type]: { at: new Date().toISOString(), period } },
       files: files.map((f) => ({ name: f.name, mime: f.mime, b64: b64FromBytes(f.bytes), sheet: !!f.sheet, pdf: f.pdf || null, main: !!f.main })),
     };

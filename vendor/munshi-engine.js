@@ -1269,6 +1269,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     fileName: () => fileName2,
     fy: () => fy,
     itemsTotal: () => itemsTotal,
+    lastInvoiceNoFrom: () => lastInvoiceNoFrom,
+    laterInvoiceNo: () => laterInvoiceNo,
     nextInvoiceNo: () => nextInvoiceNo,
     nextSerial: () => nextSerial,
     parse: () => parse3,
@@ -1426,11 +1428,29 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     if (!m) return null;
     return `${ordinal(parseInt(m[1], 10) + 1)} ${m[3]}`;
   }
-  function startMonth2(model, y, m, today = todayYmd()) {
+  function laterInvoiceNo(a, b) {
+    const k = (s) => {
+      const m = /(\d{2})-(\d{2})\/(\d+)\s*$/.exec(s || "");
+      return m ? [+m[1], +m[3]] : null;
+    };
+    const ka = k(a), kb = k(b);
+    if (!kb) return a;
+    if (!ka) return b;
+    return kb[0] > ka[0] || kb[0] === ka[0] && kb[1] > ka[1] ? b : a;
+  }
+  function lastInvoiceNoFrom(docs) {
+    let best = "";
+    for (const v of Object.values(docs || {})) {
+      if (!v || v.type && v.type !== "invoice") continue;
+      for (const it of [v.latest, ...v.history || []]) if (it && it.ref) best = best ? laterInvoiceNo(best, it.ref) : it.ref;
+    }
+    return best;
+  }
+  function startMonth2(model, y, m, today = todayYmd(), ctx = {}) {
     const notes = [];
     const date = today;
     const oldNo = model.invoiceNo;
-    model.invoiceNo = nextInvoiceNo(model.invoiceNo, date);
+    model.invoiceNo = nextInvoiceNo(laterInvoiceNo(model.invoiceNo, ctx.lastInvoiceNo), date);
     notes.push(`Invoice No. ${oldNo} \u2192 ${model.invoiceNo}`);
     model.date = date;
     notes.push(`Date: today (${fmtDMY(date)})`);
@@ -1575,6 +1595,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     findPlant: () => findPlant,
     parse: () => parse4,
     periodLabel: () => periodLabel3,
+    plantFromName: () => plantFromName,
     removeReceipt: () => removeReceipt,
     setField: () => setField3,
     shortPlant: () => shortPlant,
@@ -1596,7 +1617,16 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     }
     throw new Error("Material sheet (with Date header) not found");
   }
-  async function parse4(buf) {
+  function plantFromName(name) {
+    const base = String(name || "").replace(/\.xlsx$/i, "").replace(/^[0-9a-f]{8}-/i, "").replace(/_/g, " ");
+    const parts = base.split(/\s+-\s+/).map((s) => s.trim()).filter(Boolean);
+    for (const p of parts.slice(1)) {
+      if (/consum|received|^\d|^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(p)) continue;
+      if (/plant|shed|section|unit|site|area|rack|tank|line/i.test(p) || /[a-z]{3,}/i.test(p)) return p.slice(0, 40);
+    }
+    return "";
+  }
+  async function parse4(buf, opts = {}) {
     const wb = await loadWorkbook(buf);
     const ws = mainSheet(wb);
     let hr = 0;
@@ -1669,6 +1699,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       consumption: consumption.map(({ label, qty, baseRow }) => ({ label, qty, baseRow })),
       titleText,
       upto: upto ? readDateCell(upto) : null,
+      plant: plantFromName(opts.fileName),
       layout: {
         sheet: ws.name,
         hr,
@@ -1759,10 +1790,10 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   }
   function fileName3(model) {
     const d = model.upto || todayYmd();
-    return `Material Received and Consumption - ${d.d} ${MONTHS[d.m - 1]} ${d.y}.xlsx`;
+    return `Material Received and Consumption${model.plant ? " - " + model.plant : ""} - ${d.d} ${MONTHS[d.m - 1]} ${d.y}.xlsx`;
   }
-  function docKey3() {
-    return "material";
+  function docKey3(model) {
+    return model && model.plant ? "material:" + model.plant.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30) : "material";
   }
   function startMonth3(model, y, m, today = todayYmd()) {
     const before = model.upto;
@@ -1774,7 +1805,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   }
   function fields3(model) {
     const comp = computed3(model);
-    const out = [{ id: "upto", group: "Ledger", label: "Upto date (title mein)", type: "date", value: model.upto, display: fmtDMY(model.upto) }];
+    const out = [{ id: "upto", group: "Ledger", label: "Upto date (in title)", type: "date", value: model.upto, display: fmtDMY(model.upto) }];
     for (const p of model.paints) {
       out.push({
         id: `paint:${p.col}`,
@@ -2148,7 +2179,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   async function openDoc(type5, buf, extra = {}) {
     const T = TEMPLATES[type5];
     if (!T) throw new Error("Unknown template " + type5);
-    const model = await T.parse(buf);
+    const model = await T.parse(buf, { fileName: extra.fileName });
     const d = new Doc(type5, buf, model, extra);
     await d.refresh();
     return d;
@@ -2830,7 +2861,7 @@ Return JSON only.
     const base = latestBase(type5, data);
     if (type5 === "measurement" && (route.makeNew || !base)) return { error: "Measurement sheet typist banata hai. Unki Excel file yahan *forward* kariye, phir changes bataiye." };
     if (!base) return { error: `${NAMES[type5]} ki koi purani file Drive mein nahi mili. Pehli baar app mein file kholiye, ya Excel file yahan bhejiye.` };
-    const d = await openDoc(type5, host.fileBytes(base.latest.fileId), { master: data.master || {} });
+    const d = await openDoc(type5, host.fileBytes(base.latest.fileId), { master: data.master || {}, fileName: base.latest.name });
     const now = host.now();
     const today = ymd(now.getFullYear(), now.getMonth() + 1, now.getDate());
     let notes = [];
@@ -2854,7 +2885,7 @@ Return JSON only.
         await d.refresh();
       } else notes = [`${periodLabel(d.model)} ka register pehle se save hai \u2014 usi mein badlav karenge.`];
     } else if (route.makeNew) {
-      notes = d.T.startMonth(d.model, now.getFullYear(), now.getMonth() + 1, today) || [];
+      notes = d.T.startMonth(d.model, now.getFullYear(), now.getMonth() + 1, today, { lastInvoiceNo: lastInvoiceNoFrom(data.docs) }) || [];
       d.history = [];
       await d.refresh();
     }
@@ -2955,6 +2986,7 @@ Return JSON only.
     const res = host.saveDoc({
       type: d.type,
       docKey: d.T.docKey(d.model) || st.draft.docKey,
+      ...d.type === "invoice" ? { ref: d.model.invoiceNo } : {},
       label: st.draft.label || NAMES[d.type],
       title: title5,
       period,
